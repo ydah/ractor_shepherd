@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Supervise Ruby Ractors | ractor_shepherd</title>
+  <meta name="description" content="OTP-style supervision trees for Ruby Ractors with declarative restart strategies and graceful shutdown.">
+  <link rel="icon" href="./gem.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header>
+  <nav aria-label="Project">
+    <a class="brand" href="./"><img src="./gem.svg" width="36" height="36" alt="">ractor_shepherd</a>
+    <a href="./reference/">Reference Guide</a><a href="https://github.com/ydah/ractor_shepherd">GitHub <span aria-hidden="true">↗</span></a>
+  </nav>
+</header>
+<main>
+  <div class="intro">
+    <h1>Supervise Ruby Ractors</h1>
+    <p>OTP-style supervision trees for Ruby Ractors with declarative restart strategies and graceful shutdown.</p>
+    <div class="actions">
+      <a class="primary" href="#start">Get started <span aria-hidden="true">→</span></a>
+      <a href="./reference/">Reference Guide</a>
+    </div>
+  </div>
+  <div class="start" id="start">
+    <section>
+      <h2>Quick start</h2>
+      <p>Install from RubyGems with Ruby ≥ 4.0.</p>
+      <pre><code>gem install ractor_shepherd</code></pre>
+      <a href="https://github.com/ydah/ractor_shepherd#installation">Installation on GitHub</a>
+      <a href="https://rubygems.org/gems/ractor_shepherd">Releases on RubyGems</a>
+    </section>
+    <section class="example">
+      <h2>Example <small>Ruby</small></h2>
+      <pre tabindex="0"><code>sup = RactorShepherd.start_dynamic(name: :jobs, max_children: 5)
+begin
+  id = sup.start_child(
+    RactorShepherd.worker(nil, Job, args: ["job-1"], restart: :transient)
+  )
+  sup.terminate_child(id)
+ensure
+  sup.stop
+end</code></pre>
+      <a href="https://github.com/ydah/ractor_shepherd#dynamic-supervisors">View example on main <span aria-hidden="true">↗</span></a>
+    </section>
+  </div>
+</main>
+<footer>
+  <a href="https://rubygems.org/gems/ractor_shepherd">RubyGems</a>
+  <a href="https://github.com/ydah/ractor_shepherd#readme">README</a>
+  <a href="https://github.com/ydah/ractor_shepherd/issues">Issues</a>
+</footer>
+</body>
+</html>

@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reference Guide | ractor_shepherd</title>
+  <meta name="description" content="OTP-style supervision trees for Ruby Ractors with declarative restart strategies and graceful shutdown.">
+  <link rel="icon" href="../gem.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<header>
+  <nav aria-label="Project">
+    <a class="brand" href="../"><img src="../gem.svg" width="36" height="36" alt="">ractor_shepherd</a>
+    <a href="https://github.com/ydah/ractor_shepherd">GitHub <span aria-hidden="true">↗</span></a>
+  </nav>
+</header>
+<main class="manual">
+  <aside><details open><summary>On this page</summary>
+<a href="#quick-start">Quick Start</a>
+<a href="#worker-types">Worker Types</a>
+<a href="#restart-strategies">Restart Strategies</a>
+<a href="#dynamic-supervisors">Dynamic Supervisors</a>
+<a href="#observability">Observability</a>
+<a href="#how-it-works">How It Works</a>
+<a href="#supervisor-api">Supervisor API</a>
+<a href="#operational-notes">Operational Notes</a>
+<a href="#examples">Examples</a>
+</details></aside>
+  <article>
+    <h1>Reference Guide</h1>
+    <p>Examples and options from the <a href="https://github.com/ydah/ractor_shepherd#readme">ractor_shepherd README on main</a>. Check the <a href="https://rubygems.org/gems/ractor_shepherd">published version</a> for release availability.</p>
+<h2 id="quick-start">Quick Start</h2>
+<pre><code class="language-ruby">require &quot;ractor_shepherd&quot;
+
+class Counter
+  include RactorShepherd::Server
+
+  def initialize(start = 0)
+    super()
+    @count = start
+  end
+
+  def handle_call(message)
+    case message
+    in :get then @count
+    end
+  end
+
+  def handle_cast(message)
+    case message
+    in [:add, n] then @count += n
+    in :crash then raise &quot;boom&quot;
+    end
+  end
+end
+
+events = Ractor::Port.new
+RactorShepherd::EventLogger.start(events) # one line per event on stderr
+
+RactorShepherd.run(name: :root, strategy: :one_for_one, max_restarts: 3, max_seconds: 5,
+                   event_port: events,
+                   children: [RactorShepherd.worker(:counter, Counter, args: [0])]) do |sup|
+  counter = sup.lookup(:counter)
+  counter.cast([:add, 2])
+  counter.call(:get, timeout: 5) #=&gt; 2
+
+  counter.cast(:crash) # it dies, and is restarted with its state back at zero
+end
+</code></pre>
+<p>The block form starts the root supervisor, yields a <code>SupervisorRef</code>, and stops
+the supervisor when the block exits. <code>lookup</code> returns an address that follows a
+child across restarts.</p>
+<h2 id="worker-types">Worker Types</h2>
+<h3><code>RactorShepherd::Worker</code></h3>
+<p>Use <code>Worker</code> when you need to control the receive loop yourself:</p>
+<pre><code class="language-ruby">class Poller
+  include RactorShepherd::Worker
+
+  def initialize(url, interval)
+    super()
+    @url = url
+    @interval = interval
+  end
+
+  def run(ctx)
+    until ctx.shutdown_requested?
+      fetch(@url)
+      ctx.sleep(@interval) # wakes as soon as shutdown is requested
+    end
+  end
+
+  def terminate(reason) = nil # :normal, :shutdown, or the exception that killed the worker
+end
+</code></pre>
+<p>The <code>Context</code> provides:</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>id</code> / <code>path</code></td>
+<td>The child's id and path, for example <code>root/jobs/poller</code></td>
+</tr>
+<tr>
+<td><code>supervisor</code></td>
+<td>The parent <code>SupervisorRef</code></td>
+</tr>
+<tr>
+<td><code>receive(timeout: nil)</code></td>
+<td>Receive one message; <code>nil</code> on timeout; raises <code>ShutdownSignal</code> during shutdown</td>
+</tr>
+<tr>
+<td><code>shutdown_requested?</code></td>
+<td>Whether shutdown has been requested</td>
+</tr>
+<tr>
+<td><code>sleep(seconds)</code></td>
+<td>Sleep while remaining interruptible by shutdown</td>
+</tr>
+<tr>
+<td><code>emit(name, **data)</code></td>
+<td>Publish an application event to the event port</td>
+</tr>
+</tbody>
+</table>
+<h3><code>RactorShepherd::Server</code></h3>
+<p>Use <code>Server</code> for a GenServer-style worker. Its receive loop is already written;
+implement <code>handle_call</code> for synchronous requests and <code>handle_cast</code> for
+fire-and-forget messages.</p>
+<pre><code class="language-ruby">class Echo
+  include RactorShepherd::Server
+
+  def handle_call(message) = message
+end
+
+sup = RactorShepherd.start(name: :root,
+                           children: [RactorShepherd.worker(:echo, Echo)])
+begin
+  echo = sup.lookup(:echo)
+  echo.call(:hello, timeout: 5) #=&gt; :hello
+  echo.cast(:ignored)
+ensure
+  sup.stop
+end
+</code></pre>
+<h2 id="restart-strategies">Restart Strategies</h2>
+<p>With children <code>[a, b, c, d]</code>, when <code>b</code> dies:</p>
+<table>
+<thead>
+<tr>
+<th>Strategy</th>
+<th>Stopped, reverse start order</th>
+<th>Started, start order</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>:one_for_one</code></td>
+<td>—</td>
+<td><code>b</code></td>
+</tr>
+<tr>
+<td><code>:one_for_all</code></td>
+<td><code>d, c, a</code></td>
+<td><code>a, b, c, d</code></td>
+</tr>
+<tr>
+<td><code>:rest_for_one</code></td>
+<td><code>d, c</code></td>
+<td><code>b, c, d</code></td>
+</tr>
+</tbody>
+</table>
+<p>The <code>restart:</code> option decides whether a child is restarted:</p>
+<table>
+<thead>
+<tr>
+<th>Restart kind</th>
+<th>Exited on its own</th>
+<th>Crashed</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>:permanent</code> (default)</td>
+<td>Restart</td>
+<td>Restart</td>
+</tr>
+<tr>
+<td><code>:transient</code></td>
+<td>Leave stopped</td>
+<td>Restart</td>
+</tr>
+<tr>
+<td><code>:temporary</code></td>
+<td>Drop the child spec</td>
+<td>Drop the child spec</td>
+</tr>
+</tbody>
+</table>
+<p>After more than <code>max_restarts</code> restarts within <code>max_seconds</code>, the supervisor
+crashes so its parent can decide what happens next. At the root,
+<code>SupervisorRef#join</code> raises <code>SupervisorCrashed</code>.</p>
+<h2 id="dynamic-supervisors">Dynamic Supervisors</h2>
+<p>Use <code>start_dynamic</code> for children that come and go, such as connections or jobs:</p>
+<pre><code class="language-ruby">sup = RactorShepherd.start_dynamic(name: :jobs, max_children: 5)
+begin
+  id = sup.start_child(
+    RactorShepherd.worker(nil, Job, args: [&quot;job-1&quot;], restart: :transient)
+  )
+  sup.terminate_child(id)
+ensure
+  sup.stop
+end
+</code></pre>
+<p>Dynamic supervisors use <code>:one_for_one</code> and start with no children. <code>max_children</code>
+is optional; <code>nil</code> means unlimited.</p>
+<h2 id="observability">Observability</h2>
+<p>Pass an event port to <code>start</code> or <code>run</code> and either use the built-in logger or
+consume the event hashes yourself:</p>
+<pre><code class="language-ruby">events = Ractor::Port.new
+RactorShepherd::EventLogger.start(events)
+
+sup = RactorShepherd.start(name: :root, event_port: events,
+                           children: [RactorShepherd.worker(:counter, Counter)])
+</code></pre>
+<p>Events include child starts and exits, restart scheduling, unresponsive
+children, and restart-intensity failures. Crash events include the exception
+class, message, backtrace, and a <code>hint</code> for common Ractor errors.</p>
+<p>For custom reporting, read from the port in the Ractor that created it. See
+<a href="https://github.com/ydah/ractor_shepherd/blob/main/examples/crash_report.rb"><code>examples/crash_report.rb</code></a> for a complete example.</p>
+<h2 id="how-it-works">How It Works</h2>
+<ol>
+<li>Child specs are validated and copied into shareable data.</li>
+<li>A supervisor starts children in declaration order and monitors their Ractors.</li>
+<li>Each child runs as either a low-level <code>Worker</code> or a message-driven <code>Server</code>.</li>
+<li>When a child exits, the supervisor applies the declared strategy and restart policy.</li>
+<li>When restart intensity is exceeded, the failure is escalated to the parent supervisor.</li>
+</ol>
+<p>Supervisors can themselves be children, so trees compose naturally:</p>
+<pre><code class="language-ruby">RactorShepherd.run(name: :root, children: [
+  RactorShepherd.worker(:cache, Cache),
+  RactorShepherd.supervisor(:jobs, strategy: :rest_for_one, children: [
+    RactorShepherd.worker(:fetcher, Fetcher),
+    RactorShepherd.worker(:parser, Parser)
+  ])
+]) do |sup|
+  sup.lookup(:jobs, :parser).cast(:refresh)
+end
+</code></pre>
+<h2 id="supervisor-api">Supervisor API</h2>
+<table>
+<thead>
+<tr>
+<th>Entry point</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>RactorShepherd.start</code></td>
+<td>Start a static root supervisor</td>
+</tr>
+<tr>
+<td><code>RactorShepherd.start_dynamic</code></td>
+<td>Start an empty dynamic supervisor</td>
+</tr>
+<tr>
+<td><code>RactorShepherd.run</code></td>
+<td>Start, yield, and stop a root supervisor</td>
+</tr>
+<tr>
+<td><code>RactorShepherd.worker</code></td>
+<td>Describe a worker child</td>
+</tr>
+<tr>
+<td><code>RactorShepherd.supervisor</code></td>
+<td>Describe a nested static supervisor</td>
+</tr>
+<tr>
+<td><code>RactorShepherd.dynamic_supervisor</code></td>
+<td>Describe a nested dynamic supervisor</td>
+</tr>
+</tbody>
+</table>
+<p>From a <code>SupervisorRef</code>, use <code>lookup</code>, <code>whereis</code>, <code>which_children</code>, and
+<code>count_children</code> to inspect the tree. Use <code>start_child</code>, <code>terminate_child</code>,
+<code>restart_child</code>, and <code>delete_child</code> to manage static children at runtime.</p>
+<p>An <code>Address</code> sends <code>cast</code> messages without waiting and uses <code>call</code> for a
+synchronous reply from a <code>Server</code>. <code>call</code> does not retry automatically because
+the request may not be idempotent.</p>
+<h2 id="operational-notes">Operational Notes</h2>
+<h3>Ractor constraints</h3>
+<ul>
+<li><strong>Ractors are experimental.</strong> The first <code>Ractor.new</code> prints a warning. Silence it with <code>Warning[:experimental] = false</code>.</li>
+<li><strong>Ractors cannot be killed from outside.</strong> Shutdown is cooperative. A child spinning on the CPU or blocked inside a C call cannot be stopped; after <code>shutdown_timeout</code> it is treated as unresponsive.</li>
+<li><strong>Worker arguments must be shareable.</strong> <code>args:</code> and <code>kwargs:</code> are copied with <code>Ractor.make_shareable(copy: true)</code>. Procs, Threads, and Mutexes do not cross Ractors; pass plain values and put behavior in a class.</li>
+<li><strong>Some gems are not Ractor safe.</strong> An unsafe C extension raises <code>Ractor::UnsafeError</code>; an unshareable object raises <code>Ractor::IsolationError</code>. The event log includes a hint for these errors.</li>
+<li><strong>Symbols starting with <code>:&quot;$&quot;</code> are reserved.</strong> Do not start application messages with one.</li>
+</ul>
+<h3>Lifecycle and delivery</h3>
+<ul>
+<li><strong>Do not call <code>value</code> or <code>join</code> on a child.</strong> Once another Ractor has taken a Ractor's value, the supervisor cannot read the exit reason and reports <code>:unknown</code>. Restarting still works.</li>
+<li><strong>Do not call the supervisor synchronously from <code>initialize</code>.</strong> The supervisor is waiting for the child to finish starting, so the call deadlocks until <code>start_timeout</code> fires. Look siblings up from <code>run</code> instead.</li>
+<li><strong>Restarting resets state.</strong> Anything that must survive belongs outside the child.</li>
+<li><strong>Delivery is at-most-once.</strong> A message that arrived just before the child died can be lost.</li>
+<li><strong><code>call</code> is not for hot paths.</strong> Each call creates a port and timer thread. In the included benchmark, <code>cast</code> is roughly 1.1M messages/s while <code>call</code> is roughly 30k requests/s. Use <code>cast</code> or your own <code>Ractor::Port</code> for frequent messages; see <a href="https://github.com/ydah/ractor_shepherd/blob/main/bench/RESULTS.md"><code>bench/RESULTS.md</code></a>.</li>
+<li><strong>Stopping is sequential.</strong> It can take as long as the sum of every child's <code>shutdown_timeout</code>, because children stop one at a time in reverse order.</li>
+</ul>
+<h3>Ruby 4.0 <code>Ractor#unmonitor</code> caveat</h3>
+<p>Ruby 4.0.6's <code>Ractor#unmonitor(port)</code> looks up a monitor registration by port
+id alone and ignores which Ractor created the port. Since port ids are per
+Ractor, unmonitoring one registration can remove another Ractor's registration.
+Reproduce it with <a href="https://github.com/ydah/ractor_shepherd/blob/main/spike/unmonitor_id_collision.rb"><code>spike/unmonitor_id_collision.rb</code></a>.</p>
+<p>This gem therefore never calls <code>unmonitor</code>. If a callee dies during a call, the
+caller learns about it after the timeout instead of immediately. <strong>Do not call
+<code>unmonitor</code> on a Ractor managed by this gem.</strong></p>
+<h3>Stopping on a signal</h3>
+<p>Do not touch ports from inside a trap handler; call <code>stop</code> from a thread instead:</p>
+<pre><code class="language-ruby">Signal.trap(&quot;TERM&quot;) { Thread.new { sup.stop(:shutdown, timeout: 10) } }
+</code></pre>
+<p>When the main Ractor ends, the process ends and takes every Ractor with it.
+Use the block form of <code>RactorShepherd.run</code> or stop the supervisor from <code>at_exit</code>.</p>
+<h2 id="examples">Examples</h2>
+<p>Runnable examples are in <a href="https://github.com/ydah/ractor_shepherd/blob/main/examples"><code>examples/</code></a>:</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>What it shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://github.com/ydah/ractor_shepherd/blob/main/examples/basic.rb"><code>basic.rb</code></a></td>
+<td><code>one_for_one</code> and automatic restarts</td>
+</tr>
+<tr>
+<td><a href="https://github.com/ydah/ractor_shepherd/blob/main/examples/tree.rb"><code>tree.rb</code></a></td>
+<td>A supervision tree</td>
+</tr>
+<tr>
+<td><a href="https://github.com/ydah/ractor_shepherd/blob/main/examples/dynamic.rb"><code>dynamic.rb</code></a></td>
+<td>Adding and removing children at runtime</td>
+</tr>
+<tr>
+<td><a href="https://github.com/ydah/ractor_shepherd/blob/main/examples/graceful_shutdown.rb"><code>graceful_shutdown.rb</code></a></td>
+<td>Cooperative shutdown on a signal</td>
+</tr>
+<tr>
+<td><a href="https://github.com/ydah/ractor_shepherd/blob/main/examples/crash_report.rb"><code>crash_report.rb</code></a></td>
+<td>Subscribing to events and reporting failures</td>
+</tr>
+</tbody>
+</table>
+<p>Run one directly:</p>
+<pre><code class="language-bash">ruby examples/basic.rb
+</code></pre>
+  </article>
+</main>
+<footer>
+  <a href="https://rubygems.org/gems/ractor_shepherd">RubyGems</a>
+  <a href="https://github.com/ydah/ractor_shepherd#readme">README</a>
+  <a href="https://github.com/ydah/ractor_shepherd/issues">Issues</a>
+</footer>
+</body>
+</html>

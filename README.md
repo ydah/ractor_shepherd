@@ -1,23 +1,19 @@
-<div align="center">
-  <h1>ractor_shepherd</h1>
-  <p><strong>OTP-style supervision trees for Ruby Ractors with declarative restart strategies and graceful shutdown.</strong></p>
+<h1 align="center">
+  <a href="https://ydah.github.io/ractor_shepherd/"><img src="docs/gem.svg" width="80" alt=""></a><br>
+  ractor_shepherd
+</h1>
+
+<p align="center"><strong>OTP-style supervision trees for Ruby Ractors with declarative restart strategies and graceful shutdown.</strong></p>
 
 <p align="center">
   <a href="https://rubygems.org/gems/ractor_shepherd"><img src="https://img.shields.io/gem/v/ractor_shepherd?style=flat-square&amp;label=gem&amp;color=319e8c&amp;logo=rubygems&amp;logoColor=white" alt="RubyGems version"></a>
-  <a href="https://rubygems.org/gems/ractor_shepherd"><img src="https://img.shields.io/gem/dt/ractor_shepherd?style=flat-square&amp;label=downloads&amp;color=4d69af" alt="Total RubyGems downloads"></a>
   <a href="ractor_shepherd.gemspec"><img src="https://img.shields.io/badge/Ruby-4.0%2B-cc342d?style=flat-square&amp;logo=ruby&amp;logoColor=white" alt="Ruby &gt;= 4.0"></a>
   <a href="https://github.com/ydah/ractor_shepherd/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ydah/ractor_shepherd/ci.yml?style=flat-square&amp;branch=main&amp;label=CI" alt="CI status"></a>
-  <a href="LICENSE.txt"><img src="https://img.shields.io/badge/license-MIT-356aa0?style=flat-square" alt="MIT license"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/ydah/ractor_shepherd/actions/workflows/codeql.yml"><img src="https://img.shields.io/github/actions/workflow/status/ydah/ractor_shepherd/codeql.yml?style=flat-square&amp;branch=main&amp;label=CodeQL" alt="CodeQL status"></a>
-  <a href="https://github.com/ydah/ractor_shepherd/actions/workflows/zizmor.yml"><img src="https://img.shields.io/github/actions/workflow/status/ydah/ractor_shepherd/zizmor.yml?style=flat-square&amp;branch=main&amp;label=zizmor" alt="zizmor status"></a>
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-history-626b80?style=flat-square" alt="Changelog"></a>
-  <a href="https://github.com/ydah/ractor_shepherd/issues"><img src="https://img.shields.io/github/issues/ydah/ractor_shepherd?style=flat-square&amp;label=issues" alt="Open issues"></a>
+  <a href="https://ydah.github.io/ractor_shepherd/">Website</a> · <a href="https://ydah.github.io/ractor_shepherd/reference/">Reference Guide</a>
 </p>
-
-</div>
 
 <div align="center">
   <a href="#features">Features</a> ·
